@@ -2,6 +2,8 @@
 
 Analysis V2 adds location cues, evidence tags, cross-view support notes, diagnosis-linked recommendations, and a concise on-site verification list. Use [ANALYSIS_V2_QA.md](ANALYSIS_V2_QA.md) for the team QA checklist, same-pack V1/V2 comparison, and presentation outline. The bundled sample remains synthetic and illustrative; no recorded real-case output is bundled. Live results are labelled separately in the app.
 
+If a live model response omits a street card or cites a nonexistent finding, the app shows supported partial results and marks incomplete modules. It never creates replacement evidence or references. The original response stays in the current session and can be downloaded for private review with the server key redacted; it is not written to GitHub or logs.
+
 A one-screen, one-week urban-analysis MVP for a nine-person architecture student team. Python + Streamlit; one private GitHub repository can deploy to Streamlit Community Cloud. The app analyzes only manually uploaded images. A Google Maps URL is reference text only and is never fetched. Full Report makes one structured Gemini request for all seven modules; a single module makes one request. Demo mode makes zero requests.
 
 ## Run locally

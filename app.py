@@ -4,14 +4,15 @@ from __future__ import annotations
 import io
 import json
 import os
+from copy import deepcopy
 from pathlib import Path
 
 import streamlit as st
 from PIL import Image, ImageOps, UnidentifiedImageError
 
 from urbanlens.core import (MODULES, ReportError, available_modules, build_prompt, fingerprint,
-                            load_modules, markdown_report, merge_sections, missing_inputs,
-                            validate_report, verify_on_site)
+                            load_modules, markdown_report, merge_sections, missing_inputs, process_report,
+                            safe_debug_json, validate_report, verify_on_site)
 from urbanlens.gemini import DEFAULT_MODEL, GeminiUnavailable, analyze, server_key
 
 st.set_page_config(page_title="URBAN LENS AI", page_icon="🏙️", layout="wide")
@@ -39,8 +40,14 @@ def uploaded_image(upload, image_id: str, attribution: str) -> dict:
 
 def render_section(section: dict, reviewed: dict[str, dict], images: dict[str, dict]) -> None:
     module_id = section["module_id"]
-    with st.expander(f"{module_id} · {MODULES[module_id]}", expanded=module_id in {"01", "07"}):
-        st.write(section["summary"])
+    with st.expander(f"{module_id} · {MODULES[module_id]}",
+                     expanded=module_id in {"01", "07"} or bool(section.get("_review_issues"))):
+        if section.get("_review_issues"):
+            st.warning("Incomplete module; valid findings and cards are shown below.")
+            for issue in section["_review_issues"]:
+                st.caption(issue)
+        if section["summary"]:
+            st.write(section["summary"])
         st.caption(f"Rating: {section['rating']} — {section['rating_reason']}")
         for finding in section["findings"]:
             st.markdown(f"**{finding['id']} · {finding['evidence_tag']} · {finding['image_id']}**")
@@ -146,6 +153,7 @@ if st.session_state.get("site_fingerprint") != current_fingerprint or st.session
     st.session_state.report_mode = mode
     st.session_state.report = None
     st.session_state.corrections = []
+    st.session_state.raw_model_response = None
 
 if st.button("Analyze", type="primary", disabled=bool(upload_error) or len(street_uploads) > 5):
     if mode == "Demo":
@@ -191,10 +199,14 @@ if st.button("Analyze", type="primary", disabled=bool(upload_error) or len(stree
             prior = None if selection == "Full Report" else st.session_state.report
             prompt = build_prompt(site_name, map_url, images, selected, prior, flow_street_id)
             with st.spinner("Analyzing supplied images once…"):
-                incoming = analyze(prompt, images, key, model)
-            validate_report(incoming, selected, set(images), prior)
-            st.session_state.report = merge_sections(prior, incoming)
-            st.success("Analysis complete. Review each finding before use.")
+                incoming = analyze(prompt, images, key, model, selected=selected)
+            st.session_state.raw_model_response = deepcopy(incoming)
+            processed = process_report(incoming, selected, set(images), prior)
+            st.session_state.report = merge_sections(prior, processed)
+            if processed["_review_issues"] or any(s["_review_issues"] for s in processed["sections"]):
+                st.warning("Partial analysis: unsupported output was withheld. Review the flags in each module.")
+            else:
+                st.success("Analysis complete. Review each finding before use.")
         except (ReportError, GeminiUnavailable) as error:
             st.error(str(error))
 
@@ -207,8 +219,15 @@ if report:
         st.caption("Live analysis of uploaded images · review before design use")
         display_images = images
     st.header("Executive summary")
-    st.write(report["overview"])
+    st.write(report["overview"] or "Incomplete analysis; review valid findings below.")
+    for issue in report.get("_review_issues", []):
+        st.warning(issue)
     st.header("Results")
+    incomplete = [s for s in report["sections"] if s.get("_review_issues")]
+    if incomplete:
+        st.warning("Incomplete modules: " + ", ".join(
+            f"{s['module_id']}" + (f" (missing {', '.join(s['_missing_cards'])})" if s.get("_missing_cards") else "")
+            for s in incomplete) + ". Open the marked cards for review flags.")
 
     reviewed: dict[str, dict] = {}
     with st.expander("Reviewed diagrams and Before / After assets"):
@@ -272,3 +291,7 @@ if report:
                                display_images, report, st.session_state.corrections, export_assets)
     st.download_button("Download Markdown report", markdown,
                        file_name="urban_lens_report.md", mime="text/markdown")
+    if mode == "Live" and st.session_state.get("raw_model_response") is not None:
+        raw_json = safe_debug_json(st.session_state.raw_model_response, server_key(st.secrets))
+        st.download_button("Download original model response for private review", raw_json,
+                           file_name="urban_lens_original_response.json", mime="application/json")
