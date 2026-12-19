@@ -1,0 +1,253 @@
+"""URBAN LENS AI — a one-screen student urban-analysis MVP."""
+from __future__ import annotations
+
+import io
+import json
+import os
+from pathlib import Path
+
+import streamlit as st
+from PIL import Image, ImageOps, UnidentifiedImageError
+
+from urbanlens.core import (MODULES, ReportError, available_modules, build_prompt, fingerprint,
+                            load_modules, markdown_report, merge_sections, missing_inputs,
+                            validate_report)
+from urbanlens.gemini import DEFAULT_MODEL, GeminiUnavailable, analyze, server_key
+
+st.set_page_config(page_title="URBAN LENS AI", page_icon="🏙️", layout="wide")
+st.title("URBAN LENS AI")
+st.caption("Evidence-led urban analysis · student review required · conceptual diagrams are not to scale")
+
+
+def uploaded_image(upload, image_id: str, attribution: str) -> dict:
+    raw = upload.getvalue()
+    if len(raw) > 8 * 1024 * 1024:
+        raise ValueError(f"{image_id}: image is over 8 MB. Resize it before upload.")
+    try:
+        with Image.open(io.BytesIO(raw)) as opened:
+            if opened.format not in {"PNG", "JPEG", "WEBP"}:
+                raise ValueError("Use PNG, JPEG, or WebP.")
+            image = ImageOps.exif_transpose(opened).convert("RGB")
+            image.thumbnail((1600, 1600))
+            output = io.BytesIO()
+            image.save(output, format="JPEG", quality=82, optimize=True)
+    except (UnidentifiedImageError, OSError, Image.DecompressionBombError) as error:
+        raise ValueError(f"{image_id}: cannot read image.") from error
+    return {"name": upload.name, "attribution": attribution.strip() or "Not supplied",
+            "bytes": output.getvalue(), "mime_type": "image/jpeg", "preview": raw}
+
+
+def render_section(section: dict, reviewed: dict[str, dict], images: dict[str, dict]) -> None:
+    module_id = section["module_id"]
+    with st.expander(f"{module_id} · {MODULES[module_id]}", expanded=module_id in {"01", "07"}):
+        st.write(section["summary"])
+        st.caption(f"Rating: {section['rating']} — {section['rating_reason']}")
+        for finding in section["findings"]:
+            st.markdown(f"**{finding['id']} · {finding['image_id']}**")
+            st.write(f"Evidence: {finding['evidence']}")
+            st.write(f"Interpretation: {finding['interpretation']}")
+            st.caption(f"Limitations: {finding['limitations']}")
+            if finding["reference_ids"]:
+                st.caption("Earlier findings: " + ", ".join(finding["reference_ids"]))
+        if section["table"]:
+            st.table(section["table"])
+        if section["diagram_note"]:
+            st.info("Conceptual diagram / review note (not to scale): " + section["diagram_note"])
+        diagram_key = {"01": "Figure-ground", "03": "Movement diagram", "06": "Problems map"}.get(module_id)
+        if diagram_key and diagram_key in reviewed:
+            st.image(reviewed[diagram_key]["bytes"], caption=f"Reviewed {diagram_key}: {reviewed[diagram_key]['note']}")
+        if section["manual_review_needed"]:
+            st.warning("Manual review needed: " + section["manual_review_needed"])
+        if section["flow_prompt"]:
+            st.text_area("Copy-ready Flow prompt", section["flow_prompt"], height=150,
+                         key=f"flow_{module_id}")
+
+
+mode = st.radio("Mode", ["Demo", "Live"], horizontal=True,
+                help="Demo loads a saved synthetic example and makes zero API calls.")
+if mode == "Demo":
+    st.info("Demo uses saved synthetic sample input and results. Uploads below are not analyzed in Demo mode. No API request is made.")
+    with st.expander("Saved synthetic demo input"):
+        preview_case = json.loads((Path(__file__).parent / "sample_case" / "synthetic_case.json").read_text(encoding="utf-8"))
+        for item in preview_case["inputs"]:
+            st.write(f"{item['image_id']} · {item['name']} · {item['attribution']}")
+
+site_name = st.text_input("Site name", value="", placeholder="e.g. Studio block A")
+map_url = st.text_input("Google Maps URL (optional reference only; never fetched)")
+col1, col2, col3 = st.columns(3)
+with col1:
+    sat_upload = st.file_uploader("Satellite image · SAT", type=["png", "jpg", "jpeg", "webp"], key="sat")
+    sat_attr = st.text_input("SAT source / attribution")
+with col2:
+    map_upload = st.file_uploader("Street-map image · MAP", type=["png", "jpg", "jpeg", "webp"], key="map")
+    map_attr = st.text_input("MAP source / attribution")
+with col3:
+    poi_upload = st.file_uploader("Services / POI screenshot · POI (optional)", type=["png", "jpg", "jpeg", "webp"], key="poi")
+    poi_attr = st.text_input("POI source / attribution")
+street_uploads = st.file_uploader("Street photos · STREET-01 to STREET-05 (up to five)",
+                                  type=["png", "jpg", "jpeg", "webp"], accept_multiple_files=True)
+street_attrs = [st.text_input(f"STREET-{i:02d} source / attribution", key=f"street_attr_{i}")
+                for i in range(1, min(len(street_uploads), 5) + 1)]
+if len(street_uploads) > 5:
+    st.error("Upload at most five street photos.")
+
+images: dict[str, dict] = {}
+upload_error = ""
+try:
+    for image_id, upload, attribution in (("SAT", sat_upload, sat_attr), ("MAP", map_upload, map_attr),
+                                          ("POI", poi_upload, poi_attr)):
+        if upload is not None:
+            images[image_id] = uploaded_image(upload, image_id, attribution)
+    for i, upload in enumerate(street_uploads[:5], 1):
+        image_id = f"STREET-{i:02d}"
+        images[image_id] = uploaded_image(upload, image_id, street_attrs[i - 1])
+except ValueError as error:
+    upload_error = str(error)
+    st.error(upload_error)
+
+if images:
+    with st.expander("Uploaded image manifest and previews"):
+        for image_id, image in images.items():
+            st.image(image["preview"], caption=f"{image_id} · {image['name']} · {image['attribution']}", width=320)
+flow_street_ids = [image_id for image_id in images if image_id.startswith("STREET-")]
+flow_street_id = st.selectbox("Street image for the Flow prompt", flow_street_ids) if flow_street_ids else ""
+
+missing = missing_inputs(images)
+if mode == "Live":
+    if missing:
+        st.warning("Missing recommended inputs: " + ", ".join(missing) + ". Partial results are possible.")
+    if not images:
+        st.warning("Upload at least one image to analyze.")
+    else:
+        st.caption("Evidence available for modules: " + ", ".join(available_modules(images)) +
+                   ". Other sections will state insufficient evidence.")
+
+selection = st.selectbox("Analysis", ["Full Report"] + [f"{k} {v}" for k, v in MODULES.items()])
+selected = list(MODULES) if selection == "Full Report" else [selection[:2]]
+model = os.environ.get("URBANLENS_MODEL", DEFAULT_MODEL)
+if mode == "Live":
+    st.caption(f"One configured model: {model}. One request per Analyze click; no retries or fallback.")
+    owner_confirmed = st.checkbox("Owner confirms this Google project has billing disabled and this model has Free Tier quota")
+else:
+    owner_confirmed = False
+
+current_fingerprint = fingerprint(site_name + "|" + flow_street_id, map_url, images) if mode == "Live" else "synthetic-demo-v1"
+if st.session_state.get("site_fingerprint") != current_fingerprint or st.session_state.get("report_mode") != mode:
+    st.session_state.site_fingerprint = current_fingerprint
+    st.session_state.report_mode = mode
+    st.session_state.report = None
+    st.session_state.corrections = []
+
+if st.button("Analyze", type="primary", disabled=bool(upload_error) or len(street_uploads) > 5):
+    if mode == "Demo":
+        case = json.loads((Path(__file__).parent / "sample_case" / "synthetic_case.json").read_text(encoding="utf-8"))
+        demo_images = {item["image_id"]: item for item in case["inputs"]}
+        try:
+            validate_report(case["report"], list(MODULES), set(demo_images))
+            prior = None if selection == "Full Report" else st.session_state.report
+            if selected[0] in {"06", "07"} and not prior:
+                st.error("Run Full Report for this synthetic case before Module 06 or 07 alone.")
+            else:
+                incoming = {"overview": case["report"]["overview"],
+                            "sections": [s for s in case["report"]["sections"] if s["module_id"] in selected]}
+                prior_ids = {f["id"] for s in (prior or {}).get("sections", []) for f in s["findings"]}
+                needed = {ref for s in incoming["sections"] for item in s["findings"] + s["table"]
+                          for ref in item["reference_ids"]}
+                if selected[0] in {"06", "07"} and not needed <= prior_ids:
+                    st.error("Run Full Report for this synthetic case before Module 06 or 07 alone.")
+                else:
+                    validate_report(incoming, selected, set(demo_images), prior)
+                    st.session_state.report = merge_sections(prior, incoming)
+                    st.session_state.demo_images = demo_images
+        except ReportError as error:
+            st.error(f"Saved demo is invalid: {error}")
+    elif not site_name.strip():
+        st.error("Enter a site name.")
+    elif not images:
+        st.error("Upload at least one image. A URL alone is not analyzed.")
+    elif not owner_confirmed:
+        st.error("Live analysis requires the owner to confirm disabled billing and Free Tier quota first.")
+    elif selected[0] in {"06", "07"} and not st.session_state.report:
+        st.error("Run Full Report for this site before running Module 06 or 07 alone.")
+    elif selected[0] in {"06", "07"} and not any(
+            section["module_id"] in {"01", "02", "03", "04", "05"}
+            for section in st.session_state.report["sections"]):
+        st.error("Run Full Report for this site before running Module 06 or 07 alone.")
+    else:
+        try:
+            load_modules()
+            key = server_key(st.secrets)
+            prior = None if selection == "Full Report" else st.session_state.report
+            prompt = build_prompt(site_name, map_url, images, selected, prior, flow_street_id)
+            with st.spinner("Analyzing supplied images once…"):
+                incoming = analyze(prompt, images, key, model)
+            validate_report(incoming, selected, set(images), prior)
+            st.session_state.report = merge_sections(prior, incoming)
+            st.success("Analysis complete. Review each finding before use.")
+        except (ReportError, GeminiUnavailable) as error:
+            st.error(str(error))
+
+report = st.session_state.report
+if report:
+    if mode == "Demo":
+        st.warning("SAVED SYNTHETIC DEMO RESULT — not a live analysis or a real site.")
+        display_images = st.session_state.get("demo_images", {})
+    else:
+        display_images = images
+    st.header("Overview")
+    st.write(report["overview"])
+    st.header("Results")
+
+    reviewed: dict[str, dict] = {}
+    with st.expander("Reviewed diagrams and Before / After assets"):
+        st.caption("These assets are uploaded by teammates. The app does not generate or verify them.")
+        for label in ("Figure-ground", "Movement diagram", "Problems map"):
+            upload = st.file_uploader(f"Reviewed {label}", type=["png", "jpg", "jpeg", "webp"], key=f"review_{label}")
+            note = st.text_input(f"{label} reviewer, source and review note", key=f"note_{label}")
+            approved = st.checkbox(f"Teammate reviewed {label}", key=f"approved_{label}")
+            location_checked = (st.checkbox("Problems map locations are known from the current site's images",
+                                            key="problem_locations") if label == "Problems map" else True)
+            evidence_ok = (mode == "Demo" or
+                           (label == "Figure-ground" and "SAT" in images) or
+                           (label == "Movement diagram" and "MAP" in images) or
+                           (label == "Problems map" and "MAP" in images))
+            if upload and note.strip() and approved and location_checked and evidence_ok:
+                reviewed[label] = {"name": upload.name, "note": note.strip(), "bytes": upload.getvalue()}
+        street_ids = [key for key in images if key.startswith("STREET-")]
+        if mode == "Live" and street_ids:
+            before_id = st.selectbox("Before street image", street_ids)
+            after = st.file_uploader("Reviewed After image", type=["png", "jpg", "jpeg", "webp"], key="after")
+            after_note = st.text_input("After image reviewer, source and what changed")
+            after_reviewed = st.checkbox("Teammate reviewed the After image")
+            if after and after_note.strip() and after_reviewed:
+                reviewed["Before/After"] = {"name": after.name, "note": f"Before {before_id}; {after_note}",
+                                             "bytes": after.getvalue()}
+                left, right = st.columns(2)
+                left.image(images[before_id]["preview"], caption=f"Before · {before_id}")
+                right.image(after.getvalue(), caption=f"After · reviewed asset · {after_note}")
+
+    by_id = {section["module_id"]: section for section in report["sections"]}
+    for module_id in MODULES:
+        if module_id in by_id:
+            render_section(by_id[module_id], reviewed, display_images)
+        else:
+            with st.expander(f"{module_id} · {MODULES[module_id]}"):
+                st.caption("Not run for this site yet. Select this module or Full Report and click Analyze.")
+    st.header("Correction log")
+    ids = [f["id"] for section in report["sections"] for f in section["findings"]]
+    if ids:
+        with st.form("correction_form", clear_on_submit=True):
+            finding_id = st.selectbox("Finding ID", ids)
+            correction = st.text_area("Correction and evidence")
+            reviewer = st.text_input("Reviewer")
+            if st.form_submit_button("Record correction") and correction.strip() and reviewer.strip():
+                st.session_state.corrections.append({"finding_id": finding_id,
+                                                     "correction": correction.strip(), "reviewer": reviewer.strip()})
+        for item in st.session_state.corrections:
+            st.caption(f"{item['finding_id']}: {item['correction']} — {item['reviewer']}")
+    export_assets = {label: {"name": asset["name"], "note": asset["note"]} for label, asset in reviewed.items()}
+    name = site_name or "Synthetic teaching case"
+    markdown = markdown_report(name, mode + (" — saved synthetic sample" if mode == "Demo" else ""),
+                               display_images, report, st.session_state.corrections, export_assets)
+    st.download_button("Download Markdown report", markdown,
+                       file_name="urban_lens_report.md", mime="text/markdown")

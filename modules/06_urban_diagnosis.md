@@ -1,0 +1,3 @@
+# 06 Urban Diagnosis
+
+Write an evidence-led SWOT using `table` rows labelled Strength, Weakness, Opportunity, or Threat with status `Observed` or `Review needed`. Every SWOT row must cite earlier finding IDs in `reference_ids`. Put prioritized issues in `findings`, each with `reference_ids` to existing earlier findings from modules 01–05. Priority is qualitative (first, next, later) in interpretation, never a fabricated numerical score. Describe an annotated problems map in `diagram_note` only where locations are actually known from supplied images; otherwise request manual review and keep the issue table. Do not invent map pins.
