@@ -56,7 +56,8 @@ def _post(payload: dict[str, Any], key: str) -> dict[str, Any]:
 
 def analyze(prompt: str, images: dict[str, dict[str, Any]], key: str,
             model: str = DEFAULT_MODEL,
-            transport: Callable[[dict[str, Any], str], dict[str, Any]] = _post) -> dict[str, Any]:
+            transport: Callable[[dict[str, Any], str], dict[str, Any]] = _post,
+            selected: list[str] | None = None) -> dict[str, Any]:
     if not key:
         raise GeminiUnavailable("GEMINI_API_KEY is missing from Streamlit Secrets or the local environment.")
     if model not in FREE_TIER_FLASH_LITE_MODELS:
@@ -67,7 +68,8 @@ def analyze(prompt: str, images: dict[str, dict[str, Any]], key: str,
                   {"type": "image", "data": base64.b64encode(image["bytes"]).decode("ascii"),
                    "mime_type": image["mime_type"]}]
     payload = {"model": model, "input": parts, "store": False,
-               "response_format": {"type": "text", "mime_type": "application/json", "schema": schema()}}
+               "response_format": {"type": "text", "mime_type": "application/json",
+                                   "schema": schema(set(images), selected)}}
     try:
         response = transport(payload, key)
         output = response.get("output_text")
