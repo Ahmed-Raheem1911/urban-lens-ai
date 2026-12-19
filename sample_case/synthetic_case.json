@@ -32,7 +32,13 @@
             "evidence": "The saved teaching description marks a built edge and a blank court.",
             "interpretation": "A compact edge faces possible open space.",
             "limitations": "No real imagery or footprint review exists.",
-            "reference_ids": []
+            "reference_ids": [],
+            "location_cue": "Built edge beside fictional court in SAT",
+            "evidence_tag": "Observed",
+            "supporting_image_ids": [
+              "SAT"
+            ],
+            "support_note": "Only one synthetic image description supports this illustrative claim; no cross-view check."
           }
         ],
         "table": [],
@@ -52,7 +58,13 @@
             "evidence": "The saved teaching description includes a generic 'clinic' label.",
             "interpretation": "A service is labelled in the fictional sketch.",
             "limitations": "The label is synthetic and current operation is unknown.",
-            "reference_ids": []
+            "reference_ids": [],
+            "location_cue": "Clinic label on fictional MAP",
+            "evidence_tag": "Observed",
+            "supporting_image_ids": [
+              "MAP"
+            ],
+            "support_note": "Only one synthetic image description supports this illustrative claim; no cross-view check."
           }
         ],
         "table": [
@@ -82,7 +94,13 @@
             "evidence": "The saved teaching description includes a main edge meeting a side connection.",
             "interpretation": "A possible route links the two schematic streets.",
             "limitations": "No real crossing or access audit.",
-            "reference_ids": []
+            "reference_ids": [],
+            "location_cue": "Main-edge side-link junction on MAP",
+            "evidence_tag": "Observed",
+            "supporting_image_ids": [
+              "MAP"
+            ],
+            "support_note": "Only one synthetic image description supports this illustrative claim; no cross-view check."
           }
         ],
         "table": [],
@@ -102,7 +120,13 @@
             "evidence": "The saved teaching description marks an obstacle across the sidewalk.",
             "interpretation": "Walking continuity may be impeded in the example.",
             "limitations": "No real photo, crossing view, or field check.",
-            "reference_ids": []
+            "reference_ids": [],
+            "location_cue": "Obstacle on fictional STREET-01 sidewalk",
+            "evidence_tag": "Observed",
+            "supporting_image_ids": [
+              "STREET-01"
+            ],
+            "support_note": "Only one synthetic image description supports this illustrative claim; no cross-view check."
           }
         ],
         "table": [
@@ -132,7 +156,13 @@
             "evidence": "The saved teaching description includes one tree symbol.",
             "interpretation": "A planted area may be present in the example.",
             "limitations": "No real image or field verification.",
-            "reference_ids": []
+            "reference_ids": [],
+            "location_cue": "Tree symbol beside fictional court in SAT",
+            "evidence_tag": "Observed",
+            "supporting_image_ids": [
+              "SAT"
+            ],
+            "support_note": "Only one synthetic image description supports this illustrative claim; no cross-view check."
           }
         ],
         "table": [
@@ -160,11 +190,50 @@
             "id": "M06-F01",
             "image_id": "STREET-01",
             "evidence": "Saved example describes an obstacle on the sidewalk.",
-            "interpretation": "First issue to verify: local walking continuity.",
+            "interpretation": "First priority: verify walking continuity; a blocked path could affect access immediately, but impact is unmeasured.",
             "limitations": "No real location or impact measurement.",
             "reference_ids": [
               "M04-F01"
-            ]
+            ],
+            "location_cue": "STREET-01 sidewalk at fictional obstacle",
+            "evidence_tag": "Inferred",
+            "supporting_image_ids": [
+              "STREET-01"
+            ],
+            "support_note": "Only one synthetic image description supports this illustrative claim; no cross-view check."
+          },
+          {
+            "id": "M06-F02",
+            "image_id": "MAP",
+            "evidence": "Synthetic MAP description shows a side connection but no crossing detail.",
+            "interpretation": "Next priority: check crossing legibility; possible walking benefit, but urgency is uncertain.",
+            "limitations": "Crossing design and actual conflict are unknown until field review.",
+            "reference_ids": [
+              "M03-F01"
+            ],
+            "location_cue": "Side connection on fictional MAP",
+            "evidence_tag": "Inferred",
+            "supporting_image_ids": [
+              "MAP"
+            ],
+            "support_note": "Only one synthetic image description supports this illustrative issue; no cross-view check."
+          },
+          {
+            "id": "M06-F03",
+            "image_id": "SAT",
+            "evidence": "Synthetic SAT description marks an open court and nearby tree symbol.",
+            "interpretation": "Later opportunity: explore seating; benefit depends on access and ownership.",
+            "limitations": "Public access, maintenance, and urgency are unknown.",
+            "reference_ids": [
+              "M01-F01",
+              "M05-F01"
+            ],
+            "location_cue": "Fictional court in SAT",
+            "evidence_tag": "Inferred",
+            "supporting_image_ids": [
+              "SAT"
+            ],
+            "support_note": "Only one synthetic image description supports this illustrative issue; no cross-view check."
           }
         ],
         "table": [
@@ -194,39 +263,59 @@
             "id": "M07-F01",
             "image_id": "STREET-01",
             "evidence": "Saved example describes a sidewalk obstacle.",
-            "interpretation": "First: test a clear walking path with a temporary layout.",
-            "limitations": "Ownership and dimensions unknown.",
+            "interpretation": "First: test a clear walking path; expected benefit is easier passage if the obstruction is confirmed.",
+            "limitations": "Verify the obstruction, ownership, usable space, and accessibility on site.",
             "reference_ids": [
-              "M04-F01",
-              "M06-F01"
-            ]
+              "M06-F01",
+              "M04-F01"
+            ],
+            "location_cue": "STREET-01 sidewalk at fictional obstacle",
+            "evidence_tag": "Inferred",
+            "supporting_image_ids": [
+              "STREET-01"
+            ],
+            "support_note": "Only one synthetic image description supports this illustrative claim; no cross-view check."
           },
           {
             "id": "M07-F02",
             "image_id": "MAP",
             "evidence": "Saved example shows a side connection.",
-            "interpretation": "Next: review crossing legibility at the connection.",
-            "limitations": "Crossing conditions are not depicted.",
+            "interpretation": "Next: review crossing legibility; expected benefit is clearer route choice if a crossing is needed.",
+            "limitations": "Verify crossing location, alignment, and actual conflicts on site.",
             "reference_ids": [
+              "M06-F02",
               "M03-F01"
-            ]
+            ],
+            "location_cue": "Side connection on fictional MAP",
+            "evidence_tag": "Inferred",
+            "supporting_image_ids": [
+              "MAP"
+            ],
+            "support_note": "Only one synthetic image description supports this illustrative claim; no cross-view check."
           },
           {
             "id": "M07-F03",
             "image_id": "SAT",
             "evidence": "Saved example marks an open court.",
-            "interpretation": "Later: explore movable seating after access review.",
-            "limitations": "Public access and ownership unknown.",
+            "interpretation": "Later: explore movable seating; expected benefit is a pause point if the court is public.",
+            "limitations": "Verify public access, ownership, maintenance, and available space on site.",
             "reference_ids": [
+              "M06-F03",
               "M01-F01",
               "M05-F01"
-            ]
+            ],
+            "location_cue": "Fictional court in SAT",
+            "evidence_tag": "Inferred",
+            "supporting_image_ids": [
+              "SAT"
+            ],
+            "support_note": "Only one synthetic image description supports this illustrative claim; no cross-view check."
           }
         ],
         "table": [],
         "diagram_note": "",
         "manual_review_needed": "Validate all interventions on a real site before design use.",
-        "flow_prompt": "Using the selected STREET-01 image, preserve camera view, buildings, identity, and existing context. Show a modest clear walking path around the reviewed obstacle as a conceptual proposal. Do not add unverified buildings, people, measurements, or claims of approval."
+        "flow_prompt": "Using selected STREET-01, preserve camera view, building geometry, road alignment, boundaries, and existing identity. Visualize only a modest clear walking path around the reviewed obstacle. Label the result a conceptual design proposal, not an approved or measured plan."
       }
     ]
   }

@@ -11,7 +11,7 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 
 from urbanlens.core import (MODULES, ReportError, available_modules, build_prompt, fingerprint,
                             load_modules, markdown_report, merge_sections, missing_inputs,
-                            validate_report)
+                            validate_report, verify_on_site)
 from urbanlens.gemini import DEFAULT_MODEL, GeminiUnavailable, analyze, server_key
 
 st.set_page_config(page_title="URBAN LENS AI", page_icon="🏙️", layout="wide")
@@ -43,19 +43,25 @@ def render_section(section: dict, reviewed: dict[str, dict], images: dict[str, d
         st.write(section["summary"])
         st.caption(f"Rating: {section['rating']} — {section['rating_reason']}")
         for finding in section["findings"]:
-            st.markdown(f"**{finding['id']} · {finding['image_id']}**")
-            st.write(f"Evidence: {finding['evidence']}")
-            st.write(f"Interpretation: {finding['interpretation']}")
-            st.caption(f"Limitations: {finding['limitations']}")
+            st.markdown(f"**{finding['id']} · {finding['evidence_tag']} · {finding['image_id']}**")
+            st.write(f"Location cue: {finding['location_cue']}")
+            st.write(f"Visible evidence: {finding['evidence']}")
+            st.write(f"What it suggests: {finding['interpretation']}")
+            st.caption("Supporting images: " + ", ".join(finding["supporting_image_ids"]))
+            if len(finding["supporting_image_ids"]) == 1:
+                st.caption("Single-image support; verify from another view or on site.")
+            st.caption(f"Cross-check: {finding['support_note']}")
+            st.caption(f"Unknown / limitations: {finding['limitations']}")
             if finding["reference_ids"]:
                 st.caption("Earlier findings: " + ", ".join(finding["reference_ids"]))
         if section["table"]:
-            st.table(section["table"])
+            st.table(section["table"], alt=f"Evidence table for {MODULES[module_id]}")
         if section["diagram_note"]:
             st.info("Conceptual diagram / review note (not to scale): " + section["diagram_note"])
         diagram_key = {"01": "Figure-ground", "03": "Movement diagram", "06": "Problems map"}.get(module_id)
         if diagram_key and diagram_key in reviewed:
-            st.image(reviewed[diagram_key]["bytes"], caption=f"Reviewed {diagram_key}: {reviewed[diagram_key]['note']}")
+            st.image(reviewed[diagram_key]["bytes"], caption=f"Reviewed {diagram_key}, conceptual and not to scale: {reviewed[diagram_key]['note']}",
+                     alt=f"Reviewed conceptual {diagram_key} for this site")
         if section["manual_review_needed"]:
             st.warning("Manual review needed: " + section["manual_review_needed"])
         if section["flow_prompt"]:
@@ -108,7 +114,8 @@ except ValueError as error:
 if images:
     with st.expander("Uploaded image manifest and previews"):
         for image_id, image in images.items():
-            st.image(image["preview"], caption=f"{image_id} · {image['name']} · {image['attribution']}", width=320)
+            st.image(image["preview"], caption=f"{image_id} · {image['name']} · {image['attribution']}", width=320,
+                     alt=f"Uploaded {image_id} evidence for the current site")
 flow_street_ids = [image_id for image_id in images if image_id.startswith("STREET-")]
 flow_street_id = st.selectbox("Street image for the Flow prompt", flow_street_ids) if flow_street_ids else ""
 
@@ -132,7 +139,9 @@ else:
     owner_confirmed = False
 
 current_fingerprint = fingerprint(site_name + "|" + flow_street_id, map_url, images) if mode == "Live" else "synthetic-demo-v1"
-if st.session_state.get("site_fingerprint") != current_fingerprint or st.session_state.get("report_mode") != mode:
+old_report = st.session_state.get("report")
+v1_report = old_report and any("location_cue" not in f for s in old_report.get("sections", []) for f in s.get("findings", []))
+if st.session_state.get("site_fingerprint") != current_fingerprint or st.session_state.get("report_mode") != mode or v1_report:
     st.session_state.site_fingerprint = current_fingerprint
     st.session_state.report_mode = mode
     st.session_state.report = None
@@ -173,6 +182,8 @@ if st.button("Analyze", type="primary", disabled=bool(upload_error) or len(stree
             section["module_id"] in {"01", "02", "03", "04", "05"}
             for section in st.session_state.report["sections"]):
         st.error("Run Full Report for this site before running Module 06 or 07 alone.")
+    elif selected[0] == "07" and not any(section["module_id"] == "06" for section in st.session_state.report["sections"]):
+        st.error("Run Full Report or Module 06 for this site before Module 07 alone.")
     else:
         try:
             load_modules()
@@ -193,8 +204,9 @@ if report:
         st.warning("SAVED SYNTHETIC DEMO RESULT — not a live analysis or a real site.")
         display_images = st.session_state.get("demo_images", {})
     else:
+        st.caption("Live analysis of uploaded images · review before design use")
         display_images = images
-    st.header("Overview")
+    st.header("Executive summary")
     st.write(report["overview"])
     st.header("Results")
 
@@ -220,11 +232,13 @@ if report:
             after_note = st.text_input("After image reviewer, source and what changed")
             after_reviewed = st.checkbox("Teammate reviewed the After image")
             if after and after_note.strip() and after_reviewed:
-                reviewed["Before/After"] = {"name": after.name, "note": f"Before {before_id}; {after_note}",
+                reviewed["Before/After design proposal"] = {"name": after.name, "note": f"Before {before_id}; {after_note}",
                                              "bytes": after.getvalue()}
                 left, right = st.columns(2)
-                left.image(images[before_id]["preview"], caption=f"Before · {before_id}")
-                right.image(after.getvalue(), caption=f"After · reviewed asset · {after_note}")
+                left.image(images[before_id]["preview"], caption=f"Before · {before_id}",
+                           alt=f"Original street evidence {before_id}")
+                right.image(after.getvalue(), caption=f"After · design proposal · reviewed asset · {after_note}",
+                            alt=f"Reviewed design proposal for {before_id}")
 
     by_id = {section["module_id"]: section for section in report["sections"]}
     for module_id in MODULES:
@@ -233,6 +247,13 @@ if report:
         else:
             with st.expander(f"{module_id} · {MODULES[module_id]}"):
                 st.caption("Not run for this site yet. Select this module or Full Report and click Analyze.")
+    st.header("Verify on site")
+    review_tasks = verify_on_site(report)
+    if review_tasks:
+        for task in review_tasks:
+            st.markdown(f"- {task}")
+    else:
+        st.caption("No review tasks recorded in these sections.")
     st.header("Correction log")
     ids = [f["id"] for section in report["sections"] for f in section["findings"]]
     if ids:

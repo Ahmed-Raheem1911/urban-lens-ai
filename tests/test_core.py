@@ -1,11 +1,12 @@
 import json
+from email.message import Message
 from pathlib import Path
 from urllib.error import HTTPError
 
 import pytest
 
 from urbanlens.core import (MODULES, ReportError, available_modules, build_prompt, load_modules,
-                            markdown_report, merge_sections, missing_inputs, validate_report)
+                            markdown_report, merge_sections, missing_inputs, validate_report, verify_on_site)
 from urbanlens.gemini import GeminiUnavailable, analyze, classify_error
 import urbanlens.gemini as gemini
 
@@ -42,6 +43,32 @@ def test_saved_demo_validates_and_exports():
     assert "M04-F01: Field review pending" in markdown
     assert "SAVED" not in markdown  # mode is explicit in the file header
     assert "Mode: Demo — saved synthetic sample" in markdown
+    assert "Location cue:" in markdown
+    assert "Support / cross-check:" in markdown
+    assert "## Verify on site" in markdown
+    assert verify_on_site(report)
+
+
+def test_invalid_image_id_and_support_ids_are_blocked():
+    report = json.loads(json.dumps(CASE["report"]))
+    report["sections"][0]["findings"][0]["image_id"] = "STREET-99"
+    with pytest.raises(ReportError, match="not supplied"):
+        validate_report(report, list(MODULES), {"SAT", "MAP", "STREET-01"})
+    report = json.loads(json.dumps(CASE["report"]))
+    report["sections"][0]["findings"][0]["supporting_image_ids"] = ["SAT", "STREET-99"]
+    with pytest.raises(ReportError, match="supporting image IDs"):
+        validate_report(report, list(MODULES), {"SAT", "MAP", "STREET-01"})
+
+
+def test_recommendation_requires_diagnosis_and_its_underlying_findings():
+    report = json.loads(json.dumps(CASE["report"]))
+    report["sections"][6]["findings"][0]["reference_ids"] = ["M04-F01"]
+    with pytest.raises(ReportError, match="must cite a diagnosis"):
+        validate_report(report, list(MODULES), {"SAT", "MAP", "STREET-01"})
+    report = json.loads(json.dumps(CASE["report"]))
+    report["sections"][6]["findings"][2]["reference_ids"] = ["M06-F03", "M01-F01"]
+    with pytest.raises(ReportError, match="underlying findings"):
+        validate_report(report, list(MODULES), {"SAT", "MAP", "STREET-01"})
 
 
 def test_bad_downstream_reference_is_blocked():
@@ -70,8 +97,11 @@ def test_upstream_change_invalidates_downstream_sections():
 
 def test_missing_key_and_mock_quota_make_no_fallback():
     calls = []
+    def unused_transport(payload, key):
+        calls.append(payload)
+        return {}
     with pytest.raises(GeminiUnavailable, match="missing"):
-        analyze("prompt", {}, "", transport=lambda payload, key: calls.append(payload))
+        analyze("prompt", {}, "", transport=unused_transport)
     assert calls == []
     assert "quota is exhausted" in classify_error(429)
     assert "unavailable" in classify_error(404)
@@ -87,7 +117,7 @@ def test_mock_http_quota_response(monkeypatch):
     calls = []
     def fake_urlopen(request, timeout):
         calls.append(request)
-        raise HTTPError(request.full_url, 429, "quota", {}, None)
+        raise HTTPError(request.full_url, 429, "quota", Message(), None)
     monkeypatch.setattr(gemini, "urlopen", fake_urlopen)
     with pytest.raises(GeminiUnavailable, match="quota is exhausted"):
         gemini._post({"model": "gemini-3.5-flash-lite", "input": []}, "mock-key")

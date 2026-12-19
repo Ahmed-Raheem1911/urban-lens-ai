@@ -14,6 +14,7 @@ MODULES = {f"{number:02d}": title for number, title in enumerate([
 ], 1)}
 IMAGE_IDS = {"SAT", "MAP", "POI", *(f"STREET-{i:02d}" for i in range(1, 6))}
 RATINGS = {"Strong", "Mixed", "Weak", "Insufficient evidence"}
+EVIDENCE_TAGS = {"Observed", "Inferred", "Insufficient evidence"}
 
 
 class ReportError(ValueError):
@@ -68,8 +69,10 @@ def schema() -> dict[str, Any]:
     strings = {"type": "array", "items": string}
     finding = {"type": "object", "properties": {
         "id": string, "image_id": string, "evidence": string, "interpretation": string,
-        "limitations": string, "reference_ids": strings,
-    }, "required": ["id", "image_id", "evidence", "interpretation", "limitations", "reference_ids"]}
+        "limitations": string, "reference_ids": strings, "location_cue": string,
+        "evidence_tag": string, "supporting_image_ids": strings, "support_note": string,
+    }, "required": ["id", "image_id", "evidence", "interpretation", "limitations", "reference_ids",
+                    "location_cue", "evidence_tag", "supporting_image_ids", "support_note"]}
     row = {"type": "object", "properties": {
         "label": string, "status": string, "image_id": string, "evidence": string,
         "interpretation": string, "limitations": string, "reference_ids": strings,
@@ -104,10 +107,17 @@ def build_prompt(site_name: str, map_url: str, images: dict[str, Any], selected:
         "Use qualitative ratings: Strong, Mixed, Weak, Insufficient evidence. "
         "Rubric: Strong means visibly continuous/clear; Mixed means both supportive and obstructive visible evidence; "
         "Weak means visibly obstructed/discontinuous; Insufficient evidence means the required feature is not visible. "
-        "Each finding needs a unique ID like M01-F01, a real supplied image_id, direct visible evidence, "
-        "interpretation, and a limitation. Use reference_ids only for 06 and 07. "
+        "Keep overview to two concise sentences. Each finding needs a stable ID like M01-F01, "
+        "a real supplied image_id, a plain-language location_cue (or say location unknown), "
+        "direct visible evidence, interpretation, limitations, and evidence_tag of Observed, Inferred, "
+        "or Insufficient evidence. Include supporting_image_ids, including the primary image_id, "
+        "and a support_note explaining agreement or disagreement across views. If only one image supports "
+        "the finding, say so explicitly in support_note. Do not resolve conflicting views by guessing. "
+        "Use reference_ids only for 06 and 07. "
         "For 06 and 07, every diagnosis issue or intervention finding MUST reference one or more earlier finding IDs. "
         "Every 06 or 07 table row must also cite earlier finding IDs in reference_ids. "
+        "Every 07 intervention must cite at least one Module 06 diagnosis finding AND at least one "
+        "underlying finding from Modules 01-05. If no diagnosis is supported, return no interventions. "
         "If earlier findings are insufficient, say so and make no unsupported issue/intervention. "
         "Return only the requested sections in numeric order as JSON matching the response schema. "
         "For missing inputs give partial results and say what needs manual review. "
@@ -131,9 +141,11 @@ def validate_report(report: dict[str, Any], selected: list[str], image_ids: set[
         raise ReportError("Response sections do not match the requested modules.")
     seen: set[str] = set()
     prior_by_module: dict[str, set[str]] = {}
+    finding_by_id: dict[str, dict[str, Any]] = {}
     if previous:
         for section in previous.get("sections", []):
             prior_by_module[section["module_id"]] = {f["id"] for f in section["findings"]}
+            finding_by_id.update({f["id"]: f for f in section["findings"]})
     for section in sections:
         module_id = section["module_id"]
         if section.get("rating") not in RATINGS:
@@ -162,9 +174,16 @@ def validate_report(report: dict[str, Any], selected: list[str], image_ids: set[
                 raise ReportError(f"Module {module_id} has a duplicate or invalid finding ID.")
             if finding.get("image_id") not in image_ids:
                 raise ReportError(f"Finding {fid} references an image that was not supplied.")
-            for key in ("evidence", "interpretation", "limitations"):
+            for key in ("evidence", "interpretation", "limitations", "location_cue", "support_note"):
                 if not isinstance(finding.get(key), str) or not finding[key].strip():
                     raise ReportError(f"Finding {fid} lacks {key}.")
+            if finding.get("evidence_tag") not in EVIDENCE_TAGS:
+                raise ReportError(f"Finding {fid} has an invalid evidence tag.")
+            support_ids = finding.get("supporting_image_ids")
+            if not isinstance(support_ids, list) or not support_ids or \
+                    any(not isinstance(image_id, str) or image_id not in image_ids for image_id in support_ids) or \
+                    len(set(support_ids)) != len(support_ids) or finding["image_id"] not in support_ids:
+                raise ReportError(f"Finding {fid} has invalid supporting image IDs.")
             refs = finding.get("reference_ids")
             if not isinstance(refs, list) or any(not isinstance(ref, str) for ref in refs):
                 raise ReportError(f"Finding {fid} has invalid references.")
@@ -172,9 +191,17 @@ def validate_report(report: dict[str, Any], selected: list[str], image_ids: set[
                        {id_ for m, ids in prior_by_module.items() if int(m) < int(module_id) for id_ in ids}
             if module_id in {"06", "07"} and (not refs or any(ref not in eligible for ref in refs)):
                 raise ReportError(f"Finding {fid} must cite existing earlier finding IDs from this site.")
+            if module_id == "07" and (not any(ref.startswith("M06-") for ref in refs) or
+                                      not any(ref[:3] in {"M01", "M02", "M03", "M04", "M05"} for ref in refs)):
+                raise ReportError(f"Recommendation {fid} must cite a diagnosis and its underlying finding.")
+            if module_id == "07" and any(
+                    not set(finding_by_id[ref]["reference_ids"]) <= set(refs)
+                    for ref in refs if ref.startswith("M06-")):
+                raise ReportError(f"Recommendation {fid} must cite the diagnosis's underlying findings.")
             if module_id not in {"06", "07"} and refs:
                 raise ReportError(f"Finding {fid} should not cite downstream findings.")
             seen.add(fid)
+            finding_by_id[fid] = finding
         for row in section["table"]:
             if not isinstance(row, dict):
                 raise ReportError(f"Module {module_id} has a malformed table row.")
@@ -196,6 +223,17 @@ def validate_report(report: dict[str, Any], selected: list[str], image_ids: set[
     return report
 
 
+def verify_on_site(report: dict[str, Any]) -> list[str]:
+    """Review tasks drawn from explicit limitations, without inventing locations."""
+    tasks: list[str] = []
+    for section in report["sections"]:
+        if section["manual_review_needed"].strip():
+            tasks.append(f"{section['module_id']} {MODULES[section['module_id']]}: {section['manual_review_needed'].strip()}")
+        if section["module_id"] in {"06", "07"}:
+            tasks.extend(f"{f['id']} ({f['location_cue']}): {f['limitations']}" for f in section["findings"])
+    return list(dict.fromkeys(tasks))
+
+
 def merge_sections(existing: dict[str, Any] | None, incoming: dict[str, Any]) -> dict[str, Any]:
     by_id = {s["module_id"]: s for s in (existing or {}).get("sections", [])}
     changed = {s["module_id"] for s in incoming["sections"]}
@@ -215,13 +253,16 @@ def markdown_report(site: str, mode: str, images: dict[str, Any], report: dict[s
              "## Input manifest", ""]
     for image_id, image in images.items():
         lines.append(f"- {image_id}: {image.get('name', 'uploaded image')} — attribution: {image.get('attribution', 'not supplied')}")
-    lines += ["", "## Overview", "", report["overview"], ""]
+    lines += ["", "## Executive summary", "", report["overview"], ""]
     for section in report["sections"]:
         module_id = section["module_id"]
         lines += [f"## {module_id} {MODULES[module_id]}", "", section["summary"], "",
                   f"Rating: {section['rating']} — {section['rating_reason']}", ""]
         for f in section["findings"]:
-            lines += [f"### {f['id']}", "", f"Image: {f['image_id']}",
+            lines += [f"### {f['id']} — {f['evidence_tag']}", "", f"Image: {f['image_id']}",
+                      f"Location cue: {f['location_cue']}",
+                      f"Supporting images: {', '.join(f['supporting_image_ids'])}",
+                      f"Support / cross-check: {f['support_note']}",
                       f"Evidence: {f['evidence']}", f"Interpretation: {f['interpretation']}",
                       f"Limitations: {f['limitations']}"]
             if f["reference_ids"]:
@@ -242,6 +283,10 @@ def markdown_report(site: str, mode: str, images: dict[str, Any], report: dict[s
             lines += ["Manual review needed: " + section["manual_review_needed"], ""]
         if section["flow_prompt"]:
             lines += ["### Copy-ready Flow prompt", "", section["flow_prompt"], ""]
+    lines += ["## Verify on site", ""]
+    tasks = verify_on_site(report)
+    lines += [f"- {task}" for task in tasks] if tasks else ["No review tasks recorded."]
+    lines.append("")
     if review_assets:
         lines += ["## Reviewed visual assets", ""]
         for label, asset in review_assets.items():
