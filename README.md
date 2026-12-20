@@ -1,10 +1,18 @@
 # URBAN LENS AI
 
+**Presentation edition:** URBAN LENS — Spatial Intelligence for Architectural Decisions. Use **Site Workspace → Analysis Maps → AI Agent → Analysis Board**; the seven-module **Image Analysis** workflow remains available. The default theme is light stone/emerald. **Presentation & saved sessions** in the sidebar saves/restores a validated JSON analysis and disables live actions in Presentation Mode. A separate **Synthetic Demo** is explicitly labelled in the interface and board. Read [FINAL_PRESENTATION_HANDOFF.md](FINAL_PRESENTATION_HANDOFF.md) for launch, verification and a five-minute demo sequence.
+
+The spatial agent now selects batches of tools: at most two planning calls followed by a reserved final synthesis call, at most three Gemini requests and six tool executions. The configured model and existing free-quota gate are retained. Ordinary navigation/downloads make no extraction or model requests.
+
+**V4.2:** Spatial Analysis now computes auditable metrics, renders five geographic map views (PNG/SVG), exports a landscape A3 sheet (PDF/PNG), and offers an explicit bounded Gemini tool run. Maps and metrics work without an API key. Read [V4_2_HANDOFF.md](V4_2_HANDOFF.md) for definitions, execution limits, tests and known limitations. Image Analysis retains its one-request workflow.
+
+Version 4.1 adds **Spatial Analysis**, the default workspace, alongside the existing **Image Analysis** workflow. Select a location on the map, enter coordinates, or configure place search; choose a 100–1000 m radius and click **Extract Urban Data**. No Gemini request is made by spatial extraction. Read [SPATIAL_V4_1.md](SPATIAL_V4_1.md) for configuration, dataset architecture, verification results and limitations. Future workspaces are labelled upcoming.
+
 Analysis V2 adds location cues, evidence tags, cross-view support notes, diagnosis-linked recommendations, and a concise on-site verification list. Use [ANALYSIS_V2_QA.md](ANALYSIS_V2_QA.md) for the team QA checklist, same-pack V1/V2 comparison, and presentation outline. The bundled sample remains synthetic and illustrative; no recorded real-case output is bundled. Live results are labelled separately in the app.
 
 If a live model response omits a street card or cites a nonexistent finding, the app shows supported partial results and marks incomplete modules. It never creates replacement evidence or references. The original response stays in the current session and can be downloaded for private review with the server key redacted; it is not written to GitHub or logs.
 
-A one-screen, one-week urban-analysis MVP for a nine-person architecture student team. Python + Streamlit; one private GitHub repository can deploy to Streamlit Community Cloud. The app analyzes only manually uploaded images. A Google Maps URL is reference text only and is never fetched. Full Report makes one structured Gemini request for all seven modules; a single module makes one request. Demo mode makes zero requests.
+A student urban-analysis application using Python + Streamlit; one private GitHub repository can deploy to Streamlit Community Cloud. Image Analysis analyzes manually uploaded images. A Google Maps URL is reference text only and is never fetched. Full Report makes one structured Gemini request for all seven modules; a single module makes one request. Image Analysis defaults to Demo, which makes zero API requests.
 
 ## Run locally
 
