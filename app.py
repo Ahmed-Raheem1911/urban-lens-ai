@@ -16,7 +16,27 @@ from urbanlens.core import (MODULES, ReportError, available_modules, build_promp
 from urbanlens.gemini import DEFAULT_MODEL, GeminiUnavailable, analyze, server_key
 
 st.set_page_config(page_title="URBAN LENS AI", page_icon="🏙️", layout="wide")
-st.title("URBAN LENS AI")
+st.html("<style>div[class*='st-key-metric-card-'] {background: white;}</style>")
+st.title("URBAN LENS")
+st.caption("Spatial Intelligence for Architectural Decisions")
+workspace = st.sidebar.radio("Workspace", ["Site Workspace", "Analysis Maps", "AI Agent", "Analysis Board", "Image Analysis"], index=0)
+from urbanlens.presentation import saved_controls, context, journey
+presentation_mode = saved_controls()
+journey()
+if workspace != "Image Analysis":
+    context()
+    if workspace == 'Site Workspace' and not presentation_mode:
+        from urbanlens.spatial_ui import render
+        render()
+    else:
+        data=st.session_state.get('spatial_data')
+        if data:
+            from urbanlens.spatial_analysis_ui import render
+            render(data,section='Analysis Maps' if workspace=='Site Workspace' else workspace,presentation=presentation_mode)
+        else:
+            st.info('No dataset yet. Extract urban data in Site Workspace, restore a saved analysis, or load the explicitly labelled Synthetic Demo.')
+    st.stop()
+st.header("Image Analysis")
 st.caption("Evidence-led urban analysis · student review required · conceptual diagrams are not to scale")
 
 
@@ -155,7 +175,7 @@ if st.session_state.get("site_fingerprint") != current_fingerprint or st.session
     st.session_state.corrections = []
     st.session_state.raw_model_response = None
 
-if st.button("Analyze", type="primary", disabled=bool(upload_error) or len(street_uploads) > 5):
+if st.button("Analyze", type="primary", disabled=presentation_mode or bool(upload_error) or len(street_uploads) > 5):
     if mode == "Demo":
         case = json.loads((Path(__file__).parent / "sample_case" / "synthetic_case.json").read_text(encoding="utf-8"))
         demo_images = {item["image_id"]: item for item in case["inputs"]}

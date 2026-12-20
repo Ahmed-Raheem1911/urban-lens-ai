@@ -8,9 +8,15 @@ from PIL import Image
 
 APP = Path(__file__).resolve().parents[1] / "app.py"
 
+def image_app():
+    app = AppTest.from_file(APP, default_timeout=10).run()
+    app.sidebar.radio[0].set_value("Image Analysis").run()
+    return app
+
+
 
 def test_demo_screen_loads_saved_results_and_download_control():
-    app = AppTest.from_file(APP, default_timeout=10).run()
+    app = image_app()
     assert not app.exception
     analyze = next(button for button in app.button if button.label == "Analyze")
     analyze.click().run()
@@ -23,7 +29,7 @@ def test_demo_screen_loads_saved_results_and_download_control():
 
 
 def test_live_missing_inputs_shows_guidance_without_request():
-    app = AppTest.from_file(APP, default_timeout=10).run()
+    app = image_app()
     app.radio[0].set_value("Live").run()
     assert any("Upload at least one image" in warning.value for warning in app.warning)
     next(button for button in app.button if button.label == "Analyze").click().run()
@@ -32,7 +38,7 @@ def test_live_missing_inputs_shows_guidance_without_request():
 
 
 def test_demo_single_module_and_diagnosis_dependency():
-    app = AppTest.from_file(APP, default_timeout=10).run()
+    app = image_app()
     app.selectbox[0].set_value("06 Urban Diagnosis").run()
     next(button for button in app.button if button.label == "Analyze").click().run()
     assert any("Run Full Report" in error.value for error in app.error)
@@ -46,7 +52,7 @@ def test_demo_single_module_and_diagnosis_dependency():
 
 def test_demo_makes_zero_api_calls():
     with patch("urbanlens.gemini.analyze", side_effect=AssertionError("Demo called Gemini")) as mocked:
-        app = AppTest.from_file(APP, default_timeout=10).run()
+        app = image_app()
         next(button for button in app.button if button.label == "Analyze").click().run()
     assert not app.exception
     assert mocked.call_count == 0
@@ -60,7 +66,7 @@ def test_live_mock_response_renders_partial_and_preserves_original(monkeypatch):
     png = output.getvalue()
     monkeypatch.setenv("GEMINI_API_KEY", "local-mock-key")
     with patch("urbanlens.gemini.analyze", return_value=sample) as mocked:
-        app = AppTest.from_file(APP, default_timeout=10).run()
+        app = image_app()
         app.radio[0].set_value("Live").run()
         app.text_input[0].set_value("Mock site")
         app.file_uploader(key="sat").upload("sat.png", png)
